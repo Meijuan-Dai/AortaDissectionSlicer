@@ -1,124 +1,140 @@
-# 主动脉夹层截面提取工具 (3D Slicer 插件)
+# Aortic Dissection Cross-Section Extraction
 
-**Aortic Dissection Cross-Section Extraction** — 3D Slicer 脚本化模块。
+**Jue Wang Research Group, The First Affiliated Hospital of Wenzhou Medical University**
 
-沿主动脉中心线，自动定位夹层的**起点（近端）**与**终点（远端）**，在这两处**垂直于中心线**按可配置步距/张数批量提取横截面，按统一窗宽/窗位导出 8-bit PNG，并输出几何/形态学清单 `manifest.csv`。
+A scripted module for 3D Slicer for centerline-based cross-sectional sampling of aortic dissection CTA and corresponding lumen segmentations.
 
----
+[中文版使用手册](使用说明.md)
 
-## 功能概览
+## 1. Overview
 
-1. **自动提取中心线**：调用 VMTK *Extract Centerline*，在**整个主动脉管腔（真腔 ∪ 假腔）**上建线（受压真腔单独建线易偏/断，并集更稳）。端点可自动（最大连通域 PCA 主轴两端）或手动指定（放 2 点）。
-2. **自动定位夹层起止点**：沿中心线逐层扫描垂直截面，仅统计**与包含中心点的真腔连通域相邻**的假腔像素（8 mm 邻接、≥3 体素），首次出现=起点、末次出现=终点；也可手动放 2 点指定。
-3. **垂直截面采样**：起点、终点各取 `2n+1` 张（默认 n=5 → 11 张），相邻间隔 = 步距（默认 1 mm），切面法向取中心线 ±5 mm 窗口 PCA 切线（平滑不乱跳）。
-4. **统一窗宽/窗位导出**：全部截面按同一 WW/WL 线性映射到 0–255，跨切片/跨病例灰度可比；可选导出真腔绿/假腔红轮廓叠加图。
-5. **形态学测量**：每张截面自动计算真腔/假腔的面积、周长、最大径、最小径，写入 `manifest.csv`（不在图上画线，输出图保持纯净）。
-6. **3D 可视化**：每个采样位置在 3D 视图生成平面模型并贴上截面图，沿中心线排开；中心线以黄色曲线显示。
-7. **批处理**：按文件夹成对读取病例，支持单病例生成与全部批量生成，中/英文界面即时切换。
+The module processes paired computed tomography angiography (CTA) volumes and true-lumen (TL) and false-lumen (FL) label maps. It extracts a centerline from the union of the two lumen labels and identifies two anchors representing the extent of the FL along that centerline. Both centerline endpoints and sampling anchors can also be selected manually for an individual case. Cross-sections are sampled perpendicular to the local centerline tangent and exported as grayscale PNG images, optional contour overlays and a geometric measurement table. The FL extent anchors are sampling landmarks, rather than anatomical entry or re-entry tear annotations.
 
-完整操作手册见 [使用说明.md](使用说明.md)。
+## 2. Installation
 
-## 环境要求
+Use 3D Slicer 5.8.1 as the reference environment on a supported desktop operating system (Windows, Linux or macOS), with a compatible SlicerVMTK build. Install the SlicerVMTK extension in **View > Extensions Manager** by searching for VMTK, installing the extension and restarting Slicer. The module runs in Slicer's Python environment and uses VTK, NumPy and Pillow, with SciPy for geometric measurements. Pillow is installed automatically if absent. If SciPy is absent, install it in Slicer's Python Console:
 
-| 项 | 要求 |
-|---|---|
-| 3D Slicer | 5.8.1（实测版本；其他 5.x 原则上可用） |
-| SlicerVMTK 扩展 | **必装**（提供 Extract Centerline 模块） |
-| Python 依赖 | numpy、Pillow（缺 Pillow 时插件自动 pip 安装）；scipy 可选（无则用回退判据） |
-| 操作系统 | Windows / Linux / macOS |
-
-**安装 VMTK**（二选一）：
-
-- 图形界面：`View > Extensions Manager > Install Extensions`，搜索 **VMTK**（SlicerVMTK）→ Install → 重启 Slicer。
-- Python 控制台（`View > Python Console`）：
-  ```python
-  em = slicer.app.extensionsManagerModel()
-  em.interactive = False
-  em.updateExtensionsMetadataFromServer(True, True)
-  em.downloadAndInstallExtensionByName('SlicerVMTK', True, True)
-  slicer.util.restart()
-  ```
-
-## 安装本插件
-
-1. 下载本仓库（或 release 压缩包）到本地。
-2. 打开 Slicer → `Edit > Application Settings > Modules`。
-3. 在 `Additional module paths` 点 `Add`，选择本仓库中的 `AortaDissectionSlicer` 文件夹。
-4. 重启 Slicer。
-5. 在 `Modules` 菜单 **Medical Computing** 分类下找到 **Aortic Dissection Cross-Section Extraction**。
-
-## 数据要求
-
-插件按**文件夹成对**工作（nnU-Net 命名风格）：
-
-```
-影像文件夹/  CASE_1_0000.nii.gz  CASE_2_0000.nii.gz  …
-分割文件夹/  CASE_1.nii.gz       CASE_2.nii.gz       …
+```python
+slicer.util.pip_install("scipy")
 ```
 
-- 影像文件名须以 `_0000.nii.gz` 或 `_0000.nii` 结尾；去掉该后缀得到病例名，在分割文件夹中找同名 `.nii.gz` / `.nii`；找不到配对的文件会被静默跳过。
-- 标签约定：**假腔 = 1，真腔 = 2，背景 = 0**（可在界面修改，按体素值识别，不依赖段名称/顺序）。
-- mask 与影像必须空间配准（同尺寸/方向/原点/间距）。
-- 默认输出目录：`~/AortaDissection_PNG`，可自行指定。
+Download or clone this repository. Open **Edit > Application Settings > Modules**, add the repository's `AortaDissectionSlicer` directory to **Additional module paths**, and restart Slicer. Select **Medical Computing > Aortic Dissection Cross-Section Extraction** in the module menu. The **Language** menu switches between Chinese and English.
 
-## 快速开始
+## 3. Input data
 
-1. 选择 **影像文件夹 / 分割文件夹 / 输出文件夹** → 点 **载入数据集**。
-2. 下拉框或 **◀ 上一对 / 下一对 ▶** 选择病例。
-3. （可选）点 **显示 3D Mask** 检查分割。
-4. 点 **预览起点截面** 调整窗宽/窗位（弹窗显示当前 WW/WL 与起点弧长）。
-5. 点 **生成当前病例**。
-6. 参数调好后可点 **批量生成全部 (自动模式)** 处理全部病例（已生成的跳过，除非勾选「已生成则覆盖」）。
+Prepare separate folders containing spatially aligned CTA volumes and integer-valued segmentation masks in NIfTI format (.nii or .nii.gz).
 
-输出结构：
-
-```
-<输出文件夹>/
-└── CASE_1/
-    ├── start/   00.png … {2n}.png   (+ 00_overlay.png …)
-    ├── end/     00.png … {2n}.png   (+ 00_overlay.png …)
-    └── manifest.csv
+```text
+images/
+  CASE_001_0000.nii.gz
+  CASE_002_0000.nii.gz
+masks/
+  CASE_001.nii.gz
+  CASE_002.nii.gz
 ```
 
-## 主要参数
+The image filename must end in `_0000.nii.gz` or `_0000.nii`. The corresponding mask has the same case identifier without `_0000`. The case list includes matched image–mask pairs. Use a unique identifier per case and confirm that all intended pairs are listed after loading.
 
-| 参数 | 默认 | 含义 |
-|---|---|---|
-| 真腔标签值 / 假腔标签值 | 2 / 1 | 分割中的标签值 |
-| 窗宽 WW / 窗位 WL | 600 / 200 | CTA 血管窗，作用于所有截面的灰度映射 |
-| 步距 (mm) | 1.0 | 相邻截面沿中心线的弧长间隔 |
-| 每侧张数 n | 5 | 每锚点输出 2n+1 张 |
-| 截面 FOV (mm) | 60 | 每张截面视野边长 |
-| 输出分辨率 (px) | 256 | 像素尺寸 = FOV / 分辨率 |
-| 导出轮廓叠加图 | 开 | 额外输出 `NN_overlay.png`（绿=真腔，红=假腔） |
-| 3D 可视化截面 | 开 | 3D 视图生成贴图平面并显示中心线 |
-| 手动指定中心线端点 | 关 | 勾选后选标记点节点放 2 点（近端/远端） |
-| 手动指定夹层起止点 | 关 | 勾选后选标记点节点放 2 点（起点/终点） |
+Default mask values are background = 0, FL = 1 and TL = 2. The two lumen values can be adjusted in the interface. Ensure that the image and mask correspond to the same anatomy and physical coordinate system. The module loads the mask as a label map for computation and as a segmentation for visualization.
 
-> 批量生成固定使用**自动模式**，手动标记点仅对「生成当前病例」生效（勾选手动时批量前会弹窗提醒）。
+## 4. Sampling parameters
 
-## 常见问题（摘要）
+| Setting | Default | Definition |
+| --- | --- | --- |
+| True-lumen label / False-lumen label | 2 / 1 | Integer label values in the mask |
+| Window Width (WW) / Window Level (WL) | 600 / 200 HU | Common CTA display window |
+| Step (mm) | 1.0 | Arc-length sampling interval |
+| Slices per side n | 5 | Number of sections on each side of an anchor |
+| Section FOV (mm) | 60 | Side length of the square section |
+| Resolution (px) | 256 | Number of pixels along each side |
+| Export contour overlay | On | Green TL and red FL contours |
+| 3D plane visualization | On | Textured section planes and centerline in Slicer |
+| Measure & annotate area/perimeter/diameters | On | Geometric measurements are exported to the CSV table; keep this setting enabled |
+| Manual centerline endpoints | Off | User-selected centerline endpoints |
+| Manual dissection range | Off | User-selected sampling anchors |
+| Overwrite if already generated | Off | Regenerate existing case outputs |
 
-- **未检测到 VMTK** → 安装 SlicerVMTK 并重启。
-- **没找到成对文件** → 检查影像 `_0000` 后缀、分割同名、文件夹是否选对。
-- **中心线走形扭曲 / 自动起止不准** → 勾选对应的手动选项放 2 点后使用「生成当前病例」。
-- **VMTK 报 degenerate triangles / Unable to factor linear system** → 插件已内置 3 次重试梯度（平滑/抽稀/端点反转）；仍失败请改用手动中心线端点。
-- **已生成的病例不重新生成** → 勾选「已生成则覆盖」。
+Each anchor has 2n+1 sections at requested offsets from −n × step to +n × step, including the anchor itself. The default configuration requests 11 sections per anchor and 22 per case. The in-plane pixel spacing is FOV divided by resolution (0.234375 mm with the default settings). Use consistent settings for a common analysis protocol.
 
-更多问题与算法细节见 [使用说明.md](使用说明.md)。
+## 5. Single-case workflow
 
-## 仓库结构
+1. Select **Image folder**, **Mask folder** and **Output folder** (default: `~/AortaDissection_PNG`).
+2. Click **Load dataset** and choose a case using the case list or **Prev/Next**.
+3. Confirm the label values. Use **Show mask in 3D** to inspect the segmentation.
+4. Set the sampling interval, number of sections, FOV, resolution and display window.
+5. Click **Preview start section** to inspect the anchor section and adjust the display window.
+6. Click **Generate current case**. On completion, the module reports the number of sampled sections and output location.
+7. Inspect the exported images, contour overlays and CSV table. When 3D visualization is enabled, inspect the centerline and section planes in Slicer.
 
+Save unrelated scene contents before switching cases; the module loads each case into a cleared scene.
+
+## 6. Manual sampling
+
+For a user-defined centerline, enable **Manual centerline endpoints**, create or select a dedicated Markups fiducial node and place exactly two points in the image or 3D view, in proximal-to-distal order.
+
+For user-defined sampling anchors, enable **Manual dissection range**, create or select a separate Markups fiducial node and place exactly two points, start first and end second. The points are mapped to the nearest sampled centerline positions.
+
+Either option can be used independently or together. Select the corresponding fiducial node before previewing or generating. Use **Generate current case** to apply manual settings. Define anchors with sufficient centerline length on both sides to accommodate the requested sampling offsets. Check their anatomical locations in the source images and 3D view.
+
+## 7. Batch workflow
+
+After confirming the parameter settings on an individual case, select **Generate all (auto mode)** to process all matched cases. Batch processing uses automatic centerline endpoints and automatic sampling anchors. Existing generated cases are skipped unless **Overwrite if already generated** is enabled. The completion dialog reports the number of successful cases and lists any unsuccessful cases with their messages. For a new parameter configuration, use a separate output folder to keep results organized.
+
+## 8. Output files
+
+With the default sampling parameters, the output structure is:
+
+```text
+<output folder>/
+  CASE_001/
+    start/
+      00.png ... 10.png
+      00_overlay.png ... 10_overlay.png
+    end/
+      00.png ... 10.png
+      00_overlay.png ... 10_overlay.png
+    manifest.csv
 ```
-.
-├── AortaDissectionSlicer/
-│   └── AortaDissectionSlicer.py   # 插件源码（单文件脚本化模块）
-├── README.md                      # 项目简介（本文件）
-└── 使用说明.md                     # 完整使用说明
-```
 
-## 依赖与致谢
+The PNG files are 8-bit windowed CTA sections. Overlay files are produced when enabled. Index n denotes the anchor section (05 with the default settings); indices increase with the requested centerline arc-length offset. The start and end directories correspond to the two sampling anchors.
 
-- [3D Slicer](https://www.slicer.org/)
-- [SlicerVMTK](https://www.vmtk.org/)（Extract Centerline）
-- 作者：WenYiDa WangJue Group
+The CSV table contains one row per sampled section, with the following fields:
+
+| Field | Definition |
+| --- | --- |
+| anchor | start or end |
+| index | Section index, 0 to 2n |
+| offset_mm | Requested signed arc-length offset from the anchor, in mm |
+| ras_x, ras_y, ras_z | Sample center in Slicer RAS (right, anterior, superior) world coordinates, in mm |
+| WW, WL | Window width and level |
+| TL_area_mm2, FL_area_mm2 | TL and FL area estimates, in mm² |
+| TL_peri_mm, FL_peri_mm | TL and FL perimeter estimates, in mm |
+| TL_max_mm, FL_max_mm | Maximum convex-hull point-to-point diameter, in mm |
+| TL_min_mm, FL_min_mm | Minimum convex-hull projection width, in mm |
+| mode | Anchor selection mode: auto or manual |
+
+Offsets and coordinates are recorded to two decimal places; areas to integer values; perimeters and diameters to one decimal place. Empty measurement cells indicate that no measurement was returned for the corresponding label. Geometric measurements are recorded in the CSV rather than drawn on the PNG files. With 3D visualization enabled, the generated planes are grouped under `ADS_Planes`.
+
+## 9. Computational workflow
+
+- **Centerline:** The union of TL and FL labels is converted to a surface using Marching Cubes. Automatic endpoints are derived from the principal axis of the largest connected lumen component and mapped to the surface. SlicerVMTK extracts the centerline using a 0.5 mm sampling interval, with alternative preprocessing configurations for retries.
+- **Automatic anchors:** The module examines perpendicular sections at 1 mm intervals using an 80 mm FOV and 80 pixels per side. The SciPy-based method uses the TL connected component at or nearest to the section center, expands its neighborhood by approximately 8 mm and checks for at least three FL pixels within that neighborhood. Detected runs shorter than two probe positions are excluded when longer runs are present; otherwise all detected runs are retained. The first and last retained FL positions define the anchors. When SciPy is unavailable, FL detection uses a 26 mm radial neighborhood.
+- **Section orientation and resampling:** The local tangent is estimated by principal component analysis of centerline points within a ±5 mm window. CTA intensities are resampled using linear interpolation and label maps using nearest-neighbor interpolation. The centerline and section coordinates are expressed in Slicer RAS space.
+- **Display mapping:** Intensities within [WL − WW/2, WL + WW/2] are mapped linearly to 0–255, with values outside the window clipped. PNG files represent windowed display intensities; use the original CTA volumes for quantitative HU measurements.
+- **Geometric measurements:** Area is estimated from hole-filled label masks and pixel area. Perimeter is estimated from boundary pixel counts multiplied by 0.95 and the pixel spacing. Maximum diameter is the largest pairwise distance on the convex hull of label pixels; minimum diameter is the minimum projection width sampled at 0.5° intervals. These calculations use the resampled label sections and SciPy.
+
+## 10. Result inspection and operation notes
+
+Confirm image–mask alignment, label values, centerline trajectory, anatomical anchor locations and section coverage. Check that the contour colors correspond to the intended labels and inspect the CSV entries alongside the source data. Retain the input case identifiers, sampling settings, software environment and repository revision for reproducibility.
+
+If the module reports that VMTK is unavailable, install SlicerVMTK and restart Slicer. If no pairs are listed, verify the folder paths and filename convention. If centerline extraction or anchor selection requires user input, use the manual options described in Section 6. To regenerate an existing case, enable the overwrite option or choose a new output folder.
+
+## 11. Repository structure and dependencies
+
+- `AortaDissectionSlicer/AortaDissectionSlicer.py` — scripted module source.
+- `README.md` — English user manual.
+- `使用说明.md` — Chinese user manual.
+
+The module is intended for research image analysis. The module uses [3D Slicer](https://www.slicer.org/), [SlicerVMTK](https://github.com/vmtk/SlicerExtension-VMTK), VTK, NumPy, Pillow and SciPy.
+
+**Research group:** Jue Wang Research Group, The First Affiliated Hospital of Wenzhou Medical University

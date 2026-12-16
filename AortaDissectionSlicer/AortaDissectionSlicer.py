@@ -8,7 +8,7 @@
   3. 在起点和终点两处, 垂直于中心线, 按步距(默认 1mm)向两侧各取 n 张(默认 5)横截面;
   4. 按可调窗宽/窗位归一化导出 PNG, 并写 manifest.csv。
 
-作者: Claude (Anthropic) — 重写自 demo/01_get_png.py 并修复其坐标系/归一化/标签等问题。
+作者: Jue Wang Research Group, The First Affiliated Hospital of Wenzhou Medical University（温州医科大学附属第一医院王珏课题组）；基于 demo/01_get_png.py 重写，使用 Claude (Anthropic) 辅助开发。
 """
 
 import os
@@ -38,7 +38,7 @@ class AortaDissectionSlicer(ScriptedLoadableModule):
         self.parent.title = "Aortic Dissection Cross-Section Extraction"
         self.parent.categories = ["Medical Computing"]
         self.parent.dependencies = []
-        self.parent.contributors = ["WenYiDa WangJue Group"]
+        self.parent.contributors = ["Jue Wang Research Group, The First Affiliated Hospital of Wenzhou Medical University"]
         self.parent.helpText = (
             "自动提取主动脉中心线(VMTK), 按假腔范围定位夹层起止点, "
             "在起止点处垂直中心线按可配置步距/张数提取横截面 PNG, 支持窗宽窗位调节。"
